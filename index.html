@@ -1,0 +1,398 @@
+import React, { useState, useEffect, useRef } from 'react';
+
+// --- CSS for the Retro CRT Effect ---
+const crtStyles = `
+  .crt-effect {
+    position: relative;
+    overflow: hidden;
+  }
+  .crt-effect::before {
+    content: " ";
+    display: block;
+    position: absolute;
+    top: 0; left: 0; bottom: 0; right: 0;
+    background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), 
+                linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+    z-index: 10;
+    background-size: 100% 4px, 3px 100%;
+    pointer-events: none;
+  }
+  .scanline {
+    width: 100%;
+    height: 100px;
+    z-index: 11;
+    position: absolute;
+    pointer-events: none;
+    background: linear-gradient(0deg, rgba(0,0,0,0) 0%, rgba(255,255,255,0.2) 10%, rgba(0,0,0,0.1) 100%);
+    opacity: 0.1;
+    animation: scanline 6s linear infinite;
+  }
+  @keyframes scanline {
+    0% { top: -100px; }
+    100% { top: 100%; }
+  }
+`;
+
+export default function RetroShooter() {
+  const canvasRef = useRef(null);
+  const [gameState, setGameState] = useState('MENU'); // MENU, PLAYING, GAMEOVER
+  const [finalScore, setFinalScore] = useState(0);
+
+  // We use a ref for the volatile game state to avoid React re-renders during the 60fps loop
+  const engineRef = useRef({
+    player: { x: 150, y: 350, width: 20, height: 20, speed: 4 },
+    bullets: [],
+    enemies: [],
+    particles: [],
+    stars: [],
+    keys: { ArrowLeft: false, ArrowRight: false, Space: false },
+    score: 0,
+    frames: 0,
+    lastShot: 0,
+  });
+
+  const requestRef = useRef();
+
+  // Initialize Stars
+  const initStars = (width, height) => {
+    const stars = [];
+    for (let i = 0; i < 50; i++) {
+      stars.push({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        size: Math.random() * 2,
+        speed: Math.random() * 1 + 0.5,
+      });
+    }
+    return stars;
+  };
+
+  const startGame = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    
+    engineRef.current = {
+      player: { x: canvas.width / 2 - 10, y: canvas.height - 40, width: 20, height: 20, speed: 5 },
+      bullets: [],
+      enemies: [],
+      particles: [],
+      stars: initStars(canvas.width, canvas.height),
+      keys: { ArrowLeft: false, ArrowRight: false, Space: false },
+      score: 0,
+      frames: 0,
+      lastShot: 0,
+    };
+    setGameState('PLAYING');
+  };
+
+  // The Main Game Loop
+  const gameLoop = (time) => {
+    if (gameState !== 'PLAYING') return;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const state = engineRef.current;
+    
+    // Clear Canvas
+    ctx.fillStyle = '#0a0a0a';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    state.frames++;
+
+    // Update & Draw Stars
+    ctx.fillStyle = '#ffffff';
+    state.stars.forEach(star => {
+      star.y += star.speed;
+      if (star.y > canvas.height) {
+        star.y = 0;
+        star.x = Math.random() * canvas.width;
+      }
+      ctx.fillRect(star.x, star.y, star.size, star.size);
+    });
+
+    // Player Movement
+    if (state.keys.ArrowLeft && state.player.x > 0) {
+      state.player.x -= state.player.speed;
+    }
+    if (state.keys.ArrowRight && state.player.x < canvas.width - state.player.width) {
+      state.player.x += state.player.speed;
+    }
+
+    // Player Shooting
+    if (state.keys.Space && time - state.lastShot > 200) {
+      state.bullets.push({
+        x: state.player.x + state.player.width / 2 - 2,
+        y: state.player.y,
+        width: 4,
+        height: 10,
+        speed: 7
+      });
+      state.lastShot = time;
+    }
+
+    // Draw Player (Neon Cyan Ship)
+    ctx.fillStyle = '#00ffff';
+    ctx.shadowBlur = 10;
+    ctx.shadowColor = '#00ffff';
+    ctx.beginPath();
+    ctx.moveTo(state.player.x + state.player.width / 2, state.player.y);
+    ctx.lineTo(state.player.x + state.player.width, state.player.y + state.player.height);
+    ctx.lineTo(state.player.x, state.player.y + state.player.height);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0; // Reset shadow
+
+    // Update & Draw Bullets
+    ctx.fillStyle = '#ffff00';
+    for (let i = state.bullets.length - 1; i >= 0; i--) {
+      let b = state.bullets[i];
+      b.y -= b.speed;
+      ctx.fillRect(b.x, b.y, b.width, b.height);
+      
+      // Remove off-screen bullets
+      if (b.y < -20) {
+        state.bullets.splice(i, 1);
+      }
+    }
+
+    // Spawn Enemies
+    if (state.frames % 60 === 0) { // Spawn rate
+      state.enemies.push({
+        x: Math.random() * (canvas.width - 20),
+        y: -20,
+        width: 20,
+        height: 20,
+        speed: 2 + Math.random() * 2,
+        hp: 1
+      });
+    }
+
+    // Update & Draw Enemies (Neon Magenta)
+    ctx.fillStyle = '#ff00ff';
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = '#ff00ff';
+    for (let i = state.enemies.length - 1; i >= 0; i--) {
+      let e = state.enemies[i];
+      e.y += e.speed;
+      
+      // Draw a blocky alien shape
+      ctx.fillRect(e.x, e.y, e.width, e.height);
+      ctx.clearRect(e.x + 4, e.y + 4, 4, 4); // Eye
+      ctx.clearRect(e.x + 12, e.y + 4, 4, 4); // Eye
+
+      // Check collision with player (Game Over)
+      if (
+        e.x < state.player.x + state.player.width &&
+        e.x + e.width > state.player.x &&
+        e.y < state.player.y + state.player.height &&
+        e.y + e.height > state.player.y
+      ) {
+        setFinalScore(state.score);
+        setGameState('GAMEOVER');
+        return; // Stop current loop
+      }
+
+      // Check collision with bullets
+      for (let j = state.bullets.length - 1; j >= 0; j--) {
+        let b = state.bullets[j];
+        if (
+          b.x < e.x + e.width &&
+          b.x + b.width > e.x &&
+          b.y < e.y + e.height &&
+          b.y + b.height > e.y
+        ) {
+          // Hit!
+          state.score += 100;
+          
+          // Create Particles
+          for(let p = 0; p < 8; p++) {
+            state.particles.push({
+              x: e.x + e.width/2,
+              y: e.y + e.height/2,
+              vx: (Math.random() - 0.5) * 6,
+              vy: (Math.random() - 0.5) * 6,
+              life: 1.0
+            });
+          }
+
+          state.enemies.splice(i, 1);
+          state.bullets.splice(j, 1);
+          break; // Stop checking this enemy against other bullets
+        }
+      }
+
+      // Remove off-screen enemies
+      if (e.y > canvas.height) {
+        state.enemies.splice(i, 1);
+      }
+    }
+    ctx.shadowBlur = 0;
+
+    // Update & Draw Particles
+    ctx.fillStyle = '#ff00ff';
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      let p = state.particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.life -= 0.05;
+      
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillRect(p.x, p.y, 4, 4);
+      
+      if (p.life <= 0) {
+        state.particles.splice(i, 1);
+      }
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Draw HUD (Score)
+    ctx.fillStyle = '#00ffff';
+    ctx.font = '16px "Courier New", monospace';
+    ctx.fillText(`SCORE: ${state.score}`, 10, 20);
+
+    requestRef.current = requestAnimationFrame(gameLoop);
+  };
+
+  // Setup Keyboard Event Listeners
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.code === 'ArrowLeft') engineRef.current.keys.ArrowLeft = true;
+      if (e.code === 'ArrowRight') engineRef.current.keys.ArrowRight = true;
+      if (e.code === 'Space') {
+        engineRef.current.keys.Space = true;
+        // Prevent default scrolling when hitting space
+        if(gameState === 'PLAYING') e.preventDefault(); 
+      }
+    };
+
+    const handleKeyUp = (e) => {
+      if (e.code === 'ArrowLeft') engineRef.current.keys.ArrowLeft = false;
+      if (e.code === 'ArrowRight') engineRef.current.keys.ArrowRight = false;
+      if (e.code === 'Space') engineRef.current.keys.Space = false;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [gameState]);
+
+  // Manage Animation Frame lifecycle based on game state
+  useEffect(() => {
+    if (gameState === 'PLAYING') {
+      requestRef.current = requestAnimationFrame(gameLoop);
+    }
+    return () => cancelAnimationFrame(requestRef.current);
+  }, [gameState]);
+
+  // Touch handlers for mobile buttons
+  const handleTouchStart = (key) => (e) => {
+    e.preventDefault();
+    engineRef.current.keys[key] = true;
+  };
+  
+  const handleTouchEnd = (key) => (e) => {
+    e.preventDefault();
+    engineRef.current.keys[key] = false;
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-900 flex flex-col items-center justify-center p-4 font-mono select-none">
+      <style>{crtStyles}</style>
+
+      <div className="w-full max-w-md bg-black p-2 sm:p-4 rounded-xl border-4 border-gray-700 shadow-2xl relative">
+        
+        {/* Game Screen Container */}
+        <div className="relative border-4 border-gray-800 rounded bg-black crt-effect" style={{ aspectRatio: '3/4', width: '100%', maxWidth: '400px', margin: '0 auto' }}>
+          <div className="scanline"></div>
+          
+          <canvas 
+            ref={canvasRef}
+            width={300}
+            height={400}
+            className="w-full h-full block"
+            style={{ imageRendering: 'pixelated' }}
+          />
+
+          {/* Menus Overlay */}
+          {gameState === 'MENU' && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 z-20">
+              <h1 className="text-4xl sm:text-5xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-fuchsia-500 mb-2 tracking-widest text-center" style={{textShadow: '0 0 10px rgba(0,255,255,0.5)'}}>
+                NEON<br/>VOID
+              </h1>
+              <p className="text-cyan-400 mb-8 animate-pulse text-sm">INSERT COIN TO PLAY</p>
+              
+              <button 
+                onClick={startGame}
+                className="px-6 py-3 bg-transparent border-2 border-fuchsia-500 text-fuchsia-400 font-bold text-xl uppercase tracking-wider hover:bg-fuchsia-500 hover:text-black transition-all shadow-[0_0_15px_rgba(255,0,255,0.5)]"
+              >
+                Start Game
+              </button>
+            </div>
+          )}
+
+          {gameState === 'GAMEOVER' && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/90 z-20">
+              <h2 className="text-4xl font-bold text-red-500 mb-2 tracking-widest text-center" style={{textShadow: '0 0 10px rgba(255,0,0,0.8)'}}>
+                GAME OVER
+              </h2>
+              <p className="text-white text-xl mb-8">SCORE: <span className="text-cyan-400">{finalScore}</span></p>
+              
+              <button 
+                onClick={startGame}
+                className="px-6 py-3 bg-transparent border-2 border-cyan-500 text-cyan-400 font-bold text-xl uppercase tracking-wider hover:bg-cyan-500 hover:text-black transition-all shadow-[0_0_15px_rgba(0,255,255,0.5)]"
+              >
+                Play Again
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Mobile / Touch Controls */}
+        <div className="mt-6 flex justify-between gap-4 md:hidden">
+          <div className="flex gap-2 w-1/2">
+            <button 
+              className="flex-1 bg-gray-800 border-b-4 border-gray-900 active:border-b-0 active:translate-y-1 text-white py-4 rounded font-bold text-xl touch-manipulation"
+              onTouchStart={handleTouchStart('ArrowLeft')}
+              onTouchEnd={handleTouchEnd('ArrowLeft')}
+              onMouseDown={handleTouchStart('ArrowLeft')}
+              onMouseUp={handleTouchEnd('ArrowLeft')}
+              onMouseLeave={handleTouchEnd('ArrowLeft')}
+            >
+              ←
+            </button>
+            <button 
+              className="flex-1 bg-gray-800 border-b-4 border-gray-900 active:border-b-0 active:translate-y-1 text-white py-4 rounded font-bold text-xl touch-manipulation"
+              onTouchStart={handleTouchStart('ArrowRight')}
+              onTouchEnd={handleTouchEnd('ArrowRight')}
+              onMouseDown={handleTouchStart('ArrowRight')}
+              onMouseUp={handleTouchEnd('ArrowRight')}
+              onMouseLeave={handleTouchEnd('ArrowRight')}
+            >
+              →
+            </button>
+          </div>
+          <button 
+            className="w-1/2 bg-fuchsia-900 border-b-4 border-fuchsia-950 active:border-b-0 active:translate-y-1 text-fuchsia-300 py-4 rounded font-bold uppercase tracking-widest touch-manipulation"
+            onTouchStart={handleTouchStart('Space')}
+            onTouchEnd={handleTouchEnd('Space')}
+            onMouseDown={handleTouchStart('Space')}
+            onMouseUp={handleTouchEnd('Space')}
+            onMouseLeave={handleTouchEnd('Space')}
+          >
+            FIRE
+          </button>
+        </div>
+
+        {/* Desktop Instructions */}
+        <div className="hidden md:block mt-4 text-center text-gray-500 text-xs">
+          USE <span className="text-cyan-600 font-bold">LEFT/RIGHT ARROWS</span> TO MOVE & <span className="text-fuchsia-600 font-bold">SPACE</span> TO FIRE
+        </div>
+      </div>
+    </div>
+  );
+}
